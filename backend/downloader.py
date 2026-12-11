@@ -1,0 +1,225 @@
+import os
+import threading
+import re
+from concurrent.futures import ThreadPoolExecutor
+
+import yt_dlp
+import requests
+from mutagen.mp3 import MP3
+from mutagen.id3 import ID3, APIC, error as ID3Error
+from mutagen.mp4 import MP4, MP4Cover
+
+from database import (
+    get_download,
+    update_status,
+    get_interrupted,
+    get_retryable,
+)
+from cover_art import get_album_cover_url
+
+DOWNLOAD_DIR = os.path.join(os.path.dirname(__file__), "..", "downloads")
+os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+
+executor = ThreadPoolExecutor(max_workers=4)
+_active_tasks = {}
+
+
+def clean_title(title):
+    # Split by common delimiters and take first part
+    parts = re.split(r"\s*[\|\-\(\)\[\]•·]\s*", title)
+    return parts[0].strip().replace('"', "").strip()
+
+
+def extract_artist_album(title):
+    """Try to extract artist/album from video title.
+    Common patterns: 'Title | Artist | Album' or 'Title - Artist'"""
+    # Split by |
+    parts = [p.strip() for p in title.split("|")]
+    if len(parts) >= 2:
+        artist = parts[1]
+        album = parts[2] if len(parts) >= 3 else None
+        return artist, album
+    # Split by -
+    parts = [p.strip() for p in title.split("-")]
+    if len(parts) >= 2:
+        artist = parts[1]
+        return artist, None
+    return None, None
+
+
+def _progress_hook(d, download_id):
+    if d.get("status") == "downloading":
+        # yt-dlp's _percent_str is reliable even when total_bytes is 0
+        # (common for audio-only formats). Fall back to computed progress.
+        percent_str = d.get("_percent_str")
+        if percent_str:
+            try:
+                progress = int(float(percent_str.replace("%", "").strip()))
+            except ValueError:
+                progress = 0
+        else:
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            downloaded = d.get("downloaded_bytes") or 0
+            progress = int(downloaded / total * 100) if total else 0
+        update_status(download_id, "downloading", progress=progress)
+    elif d.get("status") == "finished":
+        update_status(download_id, "downloading", progress=100)
+
+
+def embed_cover_art(file_path, image_url):
+    if not image_url:
+        return
+    try:
+        img_resp = requests.get(image_url, timeout=10)
+        if img_resp.status_code != 200:
+            return
+        img_data = img_resp.content
+
+        ext = os.path.splitext(file_path)[1].lower()
+        if ext == ".mp3":
+            audio = MP3(file_path, ID3=ID3)
+            try:
+                audio.add_tags()
+            except ID3Error:
+                pass
+            audio.tags.add(
+                APIC(
+                    encoding=3,
+                    mime="image/jpeg",
+                    type=3,
+                    desc="Cover",
+                    data=img_data,
+                )
+            )
+            audio.save()
+        elif ext in [".m4a", ".mp4"]:
+            audio = MP4(file_path)
+            audio["covr"] = [MP4Cover(img_data, imageformat=MP4Cover.FORMAT_JPEG)]
+            audio.save()
+    except Exception as e:
+        print(f"Failed to embed cover art: {e}")
+
+
+def _download_one(download_id):
+    row = get_download(download_id)
+    if not row:
+        return
+
+    title = clean_title(row["track_title"])
+    artist = row["artist"]
+    album = row["album"]
+    thumbnail_url = row["thumbnail_url"]
+
+    # Try to fetch high-res cover art from MusicBrainz / Cover Art Archive first
+    if artist:
+        mb_cover = get_album_cover_url(artist, title)
+        if mb_cover:
+            thumbnail_url = mb_cover
+
+    ydl_opts = {
+        "format": "bestaudio[ext=m4a]/bestaudio/best",
+        "outtmpl": os.path.join(DOWNLOAD_DIR, f"{title}.%(ext)s"),
+        "quiet": False,
+        "no_warnings": False,
+        "continue_dl": True,
+        "socket_timeout": 30,
+        "retries": 10,
+        "progress_hooks": [lambda d: _progress_hook(d, download_id)],
+        # Embed metadata and cover art thumbnail into audio files
+        "embedmetadata": True,
+        "writethumbnail": True,
+        "postprocessors": [
+            {
+                "key": "FFmpegMetadata",
+                "add_metadata": True,
+            },
+            {
+                "key": "EmbedThumbnail",
+                "already_have_thumbnail": False,
+            },
+        ],
+    }
+
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(row["track_url"], download=True)
+            file_path = ydl.prepare_filename(info)
+            # yt-dlp may change extension via post-processor; verify existence
+            if not os.path.exists(file_path):
+                base, _ = os.path.splitext(file_path)
+                for ext in [".m4a", ".mp3", ".opus", ".webm"]:
+                    if os.path.exists(base + ext):
+                        file_path = base + ext
+                        break
+
+        # Fallback / explicit high-quality cover art embedding via Mutagen
+        if thumbnail_url and os.path.exists(file_path):
+            embed_cover_art(file_path, thumbnail_url)
+
+        # Persist artist/album (from DB row, already set during playlist fetch)
+        update_status(
+            download_id,
+            "completed",
+            progress=100,
+            file_path=file_path,
+            artist=artist,
+            album=album,
+            thumbnail_url=thumbnail_url,
+        )
+
+    except Exception as exc:
+        update_status(download_id, "failed", error_message=str(exc))
+    finally:
+        if download_id in _active_tasks:
+            del _active_tasks[download_id]
+
+
+def start_download(download_id):
+    if download_id in _active_tasks:
+        return
+    future = executor.submit(_download_one, download_id)
+    _active_tasks[download_id] = future
+
+
+def pause_download(download_id):
+    # Mark as paused so the frontend reflects it; the in-flight yt-dlp
+    # download will complete but the record stays pending for a manual retry.
+    if download_id in _active_tasks:
+        del _active_tasks[download_id]
+
+
+def fetch_playlist(playlist_url):
+    ydl_opts = {
+        "extract_flat": True,  # Fast flat extraction for playlists
+        "quiet": False,
+        "socket_timeout": 30,
+    }
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(playlist_url, download=False)
+
+    tracks = []
+    for entry in info.get("entries", []):
+        if not entry:
+            continue
+        full_title = entry.get("title", "Untitled")
+        artist, album = extract_artist_album(full_title)
+        title = clean_title(full_title)
+
+        tracks.append(
+            {
+                "video_id": entry.get("id"),
+                "title": title,
+                "artist": artist,
+                "album": album,
+                "thumbnail": entry.get("thumbnail"),
+                "url": f"https://youtube.com/watch?v={entry.get('id')}",
+            }
+        )
+    return info.get("title", "Untitled"), tracks
+
+
+def resume_interrupted():
+    for row in get_interrupted():
+        start_download(row["id"])
+    for row in get_retryable():
+        start_download(row["id"])

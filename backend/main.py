@@ -1,0 +1,141 @@
+import os
+from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+import database
+import downloader
+
+app = FastAPI(title="YouTube Music Playlist Downloader")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Serve downloaded files
+DOWNLOAD_DIR = os.path.join(os.path.dirname(__file__), "..", "downloads")
+os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+app.mount("/files", StaticFiles(directory=DOWNLOAD_DIR), name="files")
+
+
+class PlaylistRequest(BaseModel):
+    url: str
+
+
+class TrackSelect(BaseModel):
+    track_ids: list[int]
+
+
+@app.on_event("startup")
+def startup():
+    database.init_db()
+    downloader.resume_interrupted()
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.post("/api/playlist")
+def get_playlist(req: PlaylistRequest):
+    try:
+        title, tracks = downloader.fetch_playlist(req.url)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    # Persist each track as a pending download
+    playlist_id = req.url
+    saved = []
+    for idx, track in enumerate(tracks):
+        row = database.add_track(
+            playlist_id=playlist_id,
+            track_index=idx,
+            track_title=track["title"],
+            video_id=track["video_id"],
+            track_url=track["url"],
+            artist=track.get("artist"),
+            album=track.get("album"),
+            thumbnail_url=track.get("thumbnail"),
+        )
+        saved.append(dict(row))
+    return {
+        "playlist_id": playlist_id,
+        "playlist_title": title,
+        "tracks": saved,
+    }
+
+
+@app.get("/api/downloads")
+def list_downloads(playlist_id: str | None = None, status: str | None = None):
+    rows = database.list_downloads(playlist_id=playlist_id, status=status)
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/downloads/start")
+def start_downloads(select: TrackSelect, background: BackgroundTasks):
+    started = []
+    for did in select.track_ids:
+        row = database.get_download(did)
+        if not row:
+            continue
+        if row["status"] in ("downloading", "completed"):
+            continue
+        downloader.start_download(did)
+        started.append(did)
+    return {"started": started}
+
+
+@app.post("/api/downloads/{download_id}/retry")
+def retry_download(download_id: int):
+    row = database.get_download(download_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Download not found")
+    database.update_status(
+        download_id,
+        "pending",
+        progress=0,
+        error_message=None,
+        retry_count=row["retry_count"],
+    )
+    downloader.start_download(download_id)
+    return {"status": "retrying"}
+
+
+@app.post("/api/downloads/retry-failed")
+def retry_all_failed():
+    started = []
+    for row in downloader.get_retryable():
+        database.update_status(
+            row["id"],
+            "pending",
+            progress=0,
+            error_message=None,
+            retry_count=row["retry_count"],
+        )
+        downloader.start_download(row["id"])
+        started.append(row["id"])
+    return {"started": started}
+
+
+@app.post("/api/downloads/{download_id}/pause")
+def pause_download(download_id: int):
+    downloader.pause_download(download_id)
+    database.update_status(download_id, "pending")
+    return {"status": "paused"}
+
+
+@app.delete("/api/playlist/{playlist_id:path}")
+def remove_playlist(playlist_id: str):
+    database.clear_playlist(playlist_id)
+    return {"status": "cleared"}
+
+@app.delete("/api/downloads/{download_id}")
+def remove_download(download_id: int):
+    database.delete_download(download_id)
+    return {"status": "deleted"}

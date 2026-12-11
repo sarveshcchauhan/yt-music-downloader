@@ -1,0 +1,226 @@
+import os
+import sqlite3
+from datetime import datetime, timezone
+
+DB_PATH = os.path.join(os.path.dirname(__file__), "downloads.db")
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def get_conn():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def init_db():
+    conn = get_conn()
+    try:
+        # 1. Create table if it doesn't exist
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS downloads (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                playlist_id TEXT NOT NULL,
+                track_index INTEGER NOT NULL,
+                track_title TEXT NOT NULL,
+                artist TEXT,
+                album TEXT,
+                video_id TEXT NOT NULL,
+                track_url TEXT NOT NULL,
+                thumbnail_url TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                progress INTEGER NOT NULL DEFAULT 0,
+                file_path TEXT,
+                error_message TEXT,
+                retry_count INTEGER NOT NULL DEFAULT 0,
+                max_retries INTEGER NOT NULL DEFAULT 3,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+
+        # 2. Migration: Add missing columns if they don't exist (for existing DBs)
+        cursor = conn.execute("PRAGMA table_info(downloads)")
+        columns = [row["name"] for row in cursor.fetchall()]
+
+        new_columns = [
+            ("artist", "TEXT"),
+            ("album", "TEXT"),
+            ("thumbnail_url", "TEXT")
+        ]
+        for col_name, col_type in new_columns:
+            if col_name not in columns:
+                conn.execute(f"ALTER TABLE downloads ADD COLUMN {col_name} {col_type}")
+
+        # 3. Clean up duplicates before creating the UNIQUE index
+        # Keeps the earliest entry for each (playlist_id, video_id) pair
+        conn.execute(
+            """
+            DELETE FROM downloads
+            WHERE id NOT IN (
+                SELECT MIN(id)
+                FROM downloads
+                GROUP BY playlist_id, video_id
+            )
+            """
+        )
+
+        # 4. Create indexes
+        conn.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS idx_downloads_playlist
+                ON downloads(playlist_id);
+            CREATE INDEX IF NOT EXISTS idx_downloads_status
+                ON downloads(status);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_track
+                ON downloads(playlist_id, video_id);
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def add_track(playlist_id, track_index, track_title, video_id, track_url,
+              artist=None, album=None, thumbnail_url=None, max_retries=3):
+    conn = get_conn()
+    try:
+        cur = conn.execute(
+            """
+            INSERT OR IGNORE INTO downloads
+                (playlist_id, track_index, track_title, artist, album, video_id,
+                 track_url, thumbnail_url, status, progress, retry_count, max_retries,
+                 created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?, ?)
+            """,
+            (
+                playlist_id, track_index, track_title, artist, album, video_id,
+                track_url, thumbnail_url, max_retries, _now(), _now()
+            ),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            # Track already existed; return the existing row
+            return conn.execute(
+                "SELECT * FROM downloads WHERE playlist_id = ? AND video_id = ?",
+                (playlist_id, video_id),
+            ).fetchone()
+        return conn.execute(
+            "SELECT * FROM downloads WHERE id = last_insert_rowid()"
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+def get_download(download_id):
+    conn = get_conn()
+    try:
+        return conn.execute(
+            "SELECT * FROM downloads WHERE id = ?", (download_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+def list_downloads(playlist_id=None, status=None):
+    conn = get_conn()
+    try:
+        query = "SELECT * FROM downloads"
+        params = []
+        conditions = []
+        if playlist_id is not None:
+            conditions.append("playlist_id = ?")
+            params.append(playlist_id)
+        if status is not None:
+            conditions.append("status = ?")
+            params.append(status)
+        if conditions:
+            query += " WHERE " + " AND ".join(conditions)
+        query += " ORDER BY track_index ASC"
+        return conn.execute(query, params).fetchall()
+    finally:
+        conn.close()
+
+
+def update_status(download_id, status, progress=None, file_path=None,
+                  error_message=None, retry_count=None, artist=None,
+                  album=None, thumbnail_url=None):
+    conn = get_conn()
+    try:
+        fields = ["status = ?", "updated_at = ?"]
+        params = [status, _now()]
+        if progress is not None:
+            fields.append("progress = ?")
+            params.append(progress)
+        if file_path is not None:
+            fields.append("file_path = ?")
+            params.append(file_path)
+        if error_message is not None:
+            fields.append("error_message = ?")
+            params.append(error_message)
+        if retry_count is not None:
+            fields.append("retry_count = ?")
+            params.append(retry_count)
+        if artist is not None:
+            fields.append("artist = ?")
+            params.append(artist)
+        if album is not None:
+            fields.append("album = ?")
+            params.append(album)
+        if thumbnail_url is not None:
+            fields.append("thumbnail_url = ?")
+            params.append(thumbnail_url)
+        params.append(download_id)
+        conn.execute(
+            f"UPDATE downloads SET {', '.join(fields)} WHERE id = ?", params
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_interrupted():
+    conn = get_conn()
+    try:
+        return conn.execute(
+            "SELECT * FROM downloads WHERE status = 'downloading' ORDER BY id ASC"
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def get_retryable():
+    conn = get_conn()
+    try:
+        return conn.execute(
+            """
+            SELECT * FROM downloads
+            WHERE status = 'failed' AND retry_count < max_retries
+            ORDER BY id ASC
+        """
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def delete_download(download_id):
+    conn = get_conn()
+    try:
+        conn.execute("DELETE FROM downloads WHERE id = ?", (download_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def clear_playlist(playlist_id):
+    conn = get_conn()
+    try:
+        conn.execute("DELETE FROM downloads WHERE playlist_id = ?", (playlist_id,))
+        conn.commit()
+    finally:
+        conn.close()

@@ -1,0 +1,15 @@
+import axios from "axios";
+
+const API_BASE = "/api";
+
+export const api = {
+  getPlaylist: (url) => axios.post(`${API_BASE}/playlist`, { url }),
+  listDownloads: (params) => axios.get(`${API_BASE}/downloads`, { params }),
+  startDownloads: (trackIds) =>
+    axios.post(`${API_BASE}/downloads/start`, { track_ids: trackIds }),
+  retryDownload: (id) => axios.post(`${API_BASE}/downloads/${id}/retry`),
+  retryAllFailed: () => axios.post(`${API_BASE}/downloads/retry-failed`),
+  pauseDownload: (id) => axios.post(`${API_BASE}/downloads/${id}/pause`),
+  deleteDownload: (id) => axios.delete(`${API_BASE}/downloads/${id}`),
+  clearPlaylist: (id) => axios.delete(`${API_BASE}/playlist/${encodeURIComponent(id)}`),
+};

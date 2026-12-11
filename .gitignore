@@ -1,0 +1,5 @@
+*.md
+/backend/__pycache__/*
+/frontend/dist/
+/frontend/node_modules/
+downloads/
