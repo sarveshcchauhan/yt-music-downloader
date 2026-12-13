@@ -14,6 +14,11 @@ from database import (
     update_status,
     get_interrupted,
     get_retryable,
+    add_track,
+    list_downloads,
+    add_subscription,
+    list_subscriptions,
+    update_subscription_last_checked,
 )
 from cover_art import get_album_cover_url
 
@@ -125,6 +130,8 @@ def _download_one(download_id):
         "socket_timeout": 30,
         "retries": 10,
         "progress_hooks": [lambda d: _progress_hook(d, download_id)],
+        # "js_runtimes": {"node": {"path": "", "legacy": False}},
+        # "cookiesfrombrowser": ("chrome"),
         # Embed metadata and cover art thumbnail into audio files
         "embedmetadata": True,
         "writethumbnail": True,
@@ -193,6 +200,8 @@ def fetch_playlist(playlist_url):
         "extract_flat": True,  # Fast flat extraction for playlists
         "quiet": False,
         "socket_timeout": 30,
+        # "js_runtimes": {"node": {"path": "", "legacy": False}},
+        # "cookiesfrombrowser": ("chrome"),
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(playlist_url, download=False)
@@ -216,6 +225,40 @@ def fetch_playlist(playlist_url):
             }
         )
     return info.get("title", "Untitled"), tracks
+
+
+def sync_subscription(playlist_id):
+    """Check a subscribed playlist for new videos and add them as downloads."""
+    # Fetch current playlist info
+    try:
+        title, tracks = fetch_playlist(
+            f"https://www.youtube.com/playlist?list={playlist_id}"
+        )
+    except Exception as exc:
+        print(f"Failed to sync subscription {playlist_id}: {exc}")
+        return []
+
+    # Get existing video IDs for this playlist
+    existing = list_downloads(playlist_id=playlist_id)
+    existing_video_ids = {row["video_id"] for row in existing}
+
+    new_tracks = []
+    for track in tracks:
+        if track["video_id"] not in existing_video_ids:
+            db_row = add_track(
+                playlist_id=playlist_id,
+                track_index=len(existing) + len(new_tracks),
+                track_title=track["title"],
+                video_id=track["video_id"],
+                track_url=track["url"],
+                artist=track.get("artist"),
+                album=track.get("album"),
+                thumbnail_url=track.get("thumbnail"),
+            )
+            new_tracks.append(dict(db_row))
+
+    update_subscription_last_checked(playlist_id)
+    return new_tracks
 
 
 def resume_interrupted():

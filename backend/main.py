@@ -27,6 +27,13 @@ class PlaylistRequest(BaseModel):
     url: str
 
 
+class SubscriptionRequest(BaseModel):
+    playlist_id: str
+    playlist_title: str
+    channel_id: str | None = None
+    channel_url: str | None = None
+
+
 class TrackSelect(BaseModel):
     track_ids: list[int]
 
@@ -69,6 +76,17 @@ def get_playlist(req: PlaylistRequest):
         "playlist_title": title,
         "tracks": saved,
     }
+
+
+@app.post("/api/playlist/subscribe")
+def subscribe_to_playlist(req: SubscriptionRequest):
+    row = database.add_subscription(
+        playlist_id=req.playlist_id,
+        playlist_title=req.playlist_title,
+        channel_id=req.channel_id,
+        channel_url=req.channel_url,
+    )
+    return dict(row)
 
 
 @app.get("/api/downloads")
@@ -134,6 +152,53 @@ def pause_download(download_id: int):
 def remove_playlist(playlist_id: str):
     database.clear_playlist(playlist_id)
     return {"status": "cleared"}
+
+
+# --- Subscription routes ---
+
+@app.post("/api/subscriptions")
+def add_subscription(req: SubscriptionRequest):
+    row = database.add_subscription(
+        playlist_id=req.playlist_id,
+        playlist_title=req.playlist_title,
+        channel_id=req.channel_id,
+        channel_url=req.channel_url,
+    )
+    return dict(row)
+
+
+@app.post("/api/subscriptions/sync-all")
+def sync_all_subscriptions():
+    """Sync all active subscriptions: check for new videos and queue downloads."""
+    subs = database.list_subscriptions(is_active=1)
+    all_new = []
+    for sub in subs:
+        new_tracks = downloader.sync_subscription(sub["playlist_id"])
+        all_new.append(
+            {"playlist_id": sub["playlist_id"], "new_tracks": new_tracks}
+        )
+    return {"synced": len(subs), "results": all_new}
+
+
+@app.get("/api/subscriptions")
+def list_subscriptions(is_active: bool | None = None):
+    rows = database.list_subscriptions(is_active=is_active)
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/subscriptions/{playlist_id:path}")
+def get_subscription_route(playlist_id: str):
+    row = database.get_subscription(playlist_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Subscription not found")
+    return dict(row)
+
+
+@app.delete("/api/subscriptions/{playlist_id:path}")
+def remove_subscription_route(playlist_id: str):
+    database.remove_subscription(playlist_id)
+    return {"status": "removed"}
+
 
 @app.delete("/api/downloads/{download_id}")
 def remove_download(download_id: int):

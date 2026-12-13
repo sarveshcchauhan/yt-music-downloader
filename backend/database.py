@@ -43,7 +43,6 @@ def init_db():
             )
             """
         )
-
         # 2. Migration: Add missing columns if they don't exist (for existing DBs)
         cursor = conn.execute("PRAGMA table_info(downloads)")
         columns = [row["name"] for row in cursor.fetchall()]
@@ -84,6 +83,9 @@ def init_db():
         conn.commit()
     finally:
         conn.close()
+
+    # Initialize subscriptions table
+    init_subscriptions_table()
 
 
 def add_track(playlist_id, track_index, track_title, video_id, track_url,
@@ -221,6 +223,106 @@ def clear_playlist(playlist_id):
     conn = get_conn()
     try:
         conn.execute("DELETE FROM downloads WHERE playlist_id = ?", (playlist_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# --- Subscription management for playlist/channel tracking ---
+
+def init_subscriptions_table():
+    """Create the subscriptions table if it doesn't exist."""
+    conn = get_conn()
+    try:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS subscriptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                playlist_id TEXT NOT NULL UNIQUE,
+                playlist_title TEXT NOT NULL,
+                channel_id TEXT,
+                channel_url TEXT,
+                last_checked TEXT,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def add_subscription(playlist_id, playlist_title, channel_id=None,
+                     channel_url=None, is_active=1):
+    """Add or update a subscription for a playlist/channel."""
+    conn = get_conn()
+    try:
+        now = _now()
+        cur = conn.execute(
+            """
+            INSERT OR REPLACE INTO subscriptions
+                (playlist_id, playlist_title, channel_id, channel_url,
+                 last_checked, is_active, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (playlist_id, playlist_title, channel_id, channel_url,
+             None, is_active, now),
+        )
+        conn.commit()
+        return conn.execute(
+            "SELECT * FROM subscriptions WHERE playlist_id = ?", (playlist_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+def list_subscriptions(is_active=None):
+    """List all subscriptions, optionally filtered by active status."""
+    conn = get_conn()
+    try:
+        query = "SELECT * FROM subscriptions"
+        params = []
+        if is_active is not None:
+            query += " WHERE is_active = ?"
+            params.append(is_active)
+        query += " ORDER BY created_at DESC"
+        return conn.execute(query, params).fetchall()
+    finally:
+        conn.close()
+
+
+def get_subscription(playlist_id):
+    """Get a single subscription by playlist ID."""
+    conn = get_conn()
+    try:
+        return conn.execute(
+            "SELECT * FROM subscriptions WHERE playlist_id = ?", (playlist_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+def update_subscription_last_checked(playlist_id):
+    """Update the last_checked timestamp for a subscription."""
+    conn = get_conn()
+    try:
+        conn.execute(
+            "UPDATE subscriptions SET last_checked = ? WHERE playlist_id = ?",
+            (_now(), playlist_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def remove_subscription(playlist_id):
+    """Remove a subscription."""
+    conn = get_conn()
+    try:
+        conn.execute(
+            "DELETE FROM subscriptions WHERE playlist_id = ?", (playlist_id,)
+        )
         conn.commit()
     finally:
         conn.close()
