@@ -119,6 +119,26 @@ def start_downloads(select: TrackSelect, background: BackgroundTasks):
     return {"started": started}
 
 
+@app.post("/api/downloads/schedule/{scheduled_time}")
+def schedule_downloads_at(scheduled_time: str, select: TrackSelect):
+    """Schedule selected downloads at given ISO time."""
+    schedule_row = database.add_schedule(select.track_ids, scheduled_time)
+    downloader.start_scheduler()
+    return {"id": schedule_row["id"], "status": "scheduled"}
+
+
+@app.get("/api/downloads/schedules")
+def list_schedules_route(status: str | None = None):
+    rows = database.list_schedules(status=status)
+    return [dict(r) for r in rows]
+
+
+@app.on_event("startup")
+def startup():
+    database.init_db()
+    downloader.resume_interrupted()
+
+
 @app.post("/api/downloads/{download_id}/retry")
 def retry_download(download_id: int):
     row = database.get_download(download_id)

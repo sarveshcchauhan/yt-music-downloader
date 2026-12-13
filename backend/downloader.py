@@ -1,6 +1,8 @@
+import json
 import os
 import threading
 import re
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 
 import yt_dlp
@@ -19,6 +21,10 @@ from database import (
     add_subscription,
     list_subscriptions,
     update_subscription_last_checked,
+    init_schedules_table,
+    add_schedule,
+    list_schedules,
+    update_schedule_status,
 )
 from cover_art import get_album_cover_url
 
@@ -27,6 +33,9 @@ os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
 executor = ThreadPoolExecutor(max_workers=4)
 _active_tasks = {}
+
+_scheduler_stop = threading.Event()
+_scheduler_thread = None
 
 
 # Audio quality presets
@@ -293,3 +302,31 @@ def resume_interrupted():
         start_download(row["id"])
     for row in get_retryable():
         start_download(row["id"])
+
+
+# --- Download Scheduling ---
+
+def _scheduler_loop():
+    while not _scheduler_stop.is_set():
+        _scheduler_stop.wait(30)
+        now = datetime.now(timezone.utc).isoformat()
+        for row in list_schedules(status="pending"):
+            if row["scheduled_time"] <= now:
+                track_ids = json.loads(row["track_ids"]) if isinstance(row["track_ids"], str) else row["track_ids"]
+                for tid in track_ids:
+                    start_download(tid)
+                update_schedule_status(row["id"], "executed")
+
+
+def start_scheduler():
+    global _scheduler_thread
+    if _scheduler_thread is None:
+        _scheduler_stop.clear()
+        _scheduler_thread = threading.Thread(target=_scheduler_loop, daemon=True)
+        _scheduler_thread.start()
+
+
+def stop_scheduler():
+    global _scheduler_thread
+    _scheduler_stop.set()
+    _scheduler_thread = None

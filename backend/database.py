@@ -86,8 +86,9 @@ def init_db():
     finally:
         conn.close()
 
-    # Initialize subscriptions table
+    # Initialize subscriptions and schedules tables
     init_subscriptions_table()
+    init_schedules_table()
 
 
 def add_track(playlist_id, track_index, track_title, video_id, track_url,
@@ -320,12 +321,66 @@ def update_subscription_last_checked(playlist_id):
         conn.close()
 
 
-def remove_subscription(playlist_id):
-    """Remove a subscription."""
+# --- Download Scheduling ---
+
+def init_schedules_table():
     conn = get_conn()
     try:
         conn.execute(
-            "DELETE FROM subscriptions WHERE playlist_id = ?", (playlist_id,)
+            """
+            CREATE TABLE IF NOT EXISTS schedules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                track_ids TEXT NOT NULL,
+                scheduled_time TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def add_schedule(track_ids, scheduled_time):
+    conn = get_conn()
+    try:
+        import json
+        cur = conn.execute(
+            """
+            INSERT INTO schedules (track_ids, scheduled_time, status, created_at)
+            VALUES (?, ?, 'pending', ?)
+            """,
+            (json.dumps(track_ids), scheduled_time, _now()),
+        )
+        conn.commit()
+        return conn.execute(
+            "SELECT * FROM schedules WHERE id = last_insert_rowid()"
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+def list_schedules(status=None):
+    conn = get_conn()
+    try:
+        query = "SELECT * FROM schedules"
+        params = []
+        if status:
+            query += " WHERE status = ?"
+            params.append(status)
+        query += " ORDER BY scheduled_time ASC"
+        return conn.execute(query, params).fetchall()
+    finally:
+        conn.close()
+
+
+def update_schedule_status(schedule_id, status):
+    conn = get_conn()
+    try:
+        conn.execute(
+            "UPDATE schedules SET status = ? WHERE id = ?",
+            (status, schedule_id),
         )
         conn.commit()
     finally:

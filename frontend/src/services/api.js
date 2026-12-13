@@ -15,4 +15,7 @@ export const api = {
   clearPlaylist: (id) => axios.delete(`${API_BASE}/playlist/${encodeURIComponent(id)}`),
   batchUpdateMetadata: (updates) =>
     axios.put(`${API_BASE}/downloads/batch-metadata`, updates),
+  scheduleDownloads: (trackIds, scheduledTime) =>
+    axios.post(`${API_BASE}/downloads/schedule/${encodeURIComponent(scheduledTime)}`, { track_ids: trackIds }),
+  listSchedules: () => axios.get(`${API_BASE}/downloads/schedules`),
 };
