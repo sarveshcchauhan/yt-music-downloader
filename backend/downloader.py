@@ -179,7 +179,6 @@ def _get_ydl_opts(row, quality="standard", output_format="m4a"):
         "retries": 10,
         "progress_hooks": [lambda d: _progress_hook(d, row["id"])],
         "js_runtimes": {"node": {"path": "", "legacy": False}},
-        "cookiesfrombrowser": ("chrome", "firefox"),
         "embedmetadata": True,
         "writethumbnail": True,
         "postprocessors": postprocessors,
