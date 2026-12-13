@@ -132,12 +132,25 @@ def embed_cover_art(file_path, image_url):
 def _get_ydl_opts(row, quality="standard", output_format="m4a"):
     preset = QUALITY_PRESETS.get(quality, QUALITY_PRESETS["standard"])
     title = clean_title(row["track_title"])
-    artist = row["artist"]
-    album = row["album"]
+    artist = row["artist"] or "Unknown Artist"
+    album = row["album"] or "Unknown Album"
     thumbnail_url = row["thumbnail_url"]
 
+    pattern = row["filename_pattern"] if "filename_pattern" in row.keys() else "{artist} - {title}"
+    if not pattern:
+        pattern = "{artist} - {title}"
+
+    # Format the filename based on the pattern
+    filename = (
+        pattern.replace("{artist}", artist)
+        .replace("{title}", title)
+        .replace("{album}", album)
+    )
+    # Sanitize filename characters
+    filename = re.sub(r'[\\/*?:"<>|]', "", filename).strip()
+
     # Try to fetch high-res cover art from MusicBrainz / Cover Art Archive first
-    if artist:
+    if artist and artist != "Unknown Artist":
         mb_cover = get_album_cover_url(artist, title)
         if mb_cover:
             thumbnail_url = mb_cover
@@ -158,7 +171,7 @@ def _get_ydl_opts(row, quality="standard", output_format="m4a"):
 
     opts = {
         "format": preset["format"],
-        "outtmpl": os.path.join(DOWNLOAD_DIR, f"{title}.%(ext)s"),
+        "outtmpl": os.path.join(DOWNLOAD_DIR, f"{filename}.%(ext)s"),
         "quiet": False,
         "no_warnings": False,
         "continue_dl": True,
@@ -166,12 +179,12 @@ def _get_ydl_opts(row, quality="standard", output_format="m4a"):
         "retries": 10,
         "progress_hooks": [lambda d: _progress_hook(d, row["id"])],
         "js_runtimes": {"node": {"path": "", "legacy": False}},
-        "cookiesfrombrowser": ("chrome", "firefox", "brave"),
+        "cookiesfrombrowser": ("chrome", "firefox"),
         "embedmetadata": True,
         "writethumbnail": True,
         "postprocessors": postprocessors,
     }
-    return opts, title, artist, album, thumbnail_url
+    return opts, filename, artist, album, thumbnail_url
 
 
 def _download_one(download_id):
@@ -179,8 +192,8 @@ def _download_one(download_id):
     if not row:
         return
 
-    quality = row.get("quality", "standard") if hasattr(row, "get") else "standard"
-    output_format = row.get("output_format", "m4a") if hasattr(row, "get") else "m4a"
+    quality = row["quality"] if "quality" in row.keys() else "standard"
+    output_format = row["output_format"] if "output_format" in row.keys() else "m4a"
     opts, title, artist, album, thumbnail_url = _get_ydl_opts(row, quality, output_format)
 
     try:
@@ -237,7 +250,7 @@ def fetch_playlist(playlist_url):
         "quiet": False,
         "socket_timeout": 30,
         "js_runtimes": {"node": {"path": "", "legacy": False}},
-        "cookiesfrombrowser": ("chrome", "firefox", "brave"),
+        "cookiesfrombrowser": ("chrome", "firefox"),
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = yt_dlp.YoutubeDL(ydl_opts).extract_info(playlist_url, download=False)
