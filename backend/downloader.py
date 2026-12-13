@@ -249,7 +249,6 @@ def fetch_playlist(playlist_url):
         "quiet": False,
         "socket_timeout": 30,
         "js_runtimes": {"node": {"path": "", "legacy": False}},
-        "cookiesfrombrowser": ("chrome", "firefox"),
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = yt_dlp.YoutubeDL(ydl_opts).extract_info(playlist_url, download=False)
