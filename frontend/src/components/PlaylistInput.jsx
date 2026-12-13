@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Play, Copy, CheckCircle2, AlertCircle } from "lucide-react";
 import { api } from "../services/api";
 
-export default function PlaylistInput({ onPlaylistLoaded, quality = "standard" }) {
+export default function PlaylistInput({ onPlaylistLoaded, quality = "standard", outputFormat = "m4a" }) {
   const [url, setUrl] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -14,7 +14,7 @@ export default function PlaylistInput({ onPlaylistLoaded, quality = "standard" }
     setError(null);
     setSuccess(false);
     try {
-      const res = await api.getPlaylist(url, quality);
+      const res = await api.getPlaylist(url, quality, outputFormat);
       const { playlist_id, playlist_title, tracks } = res.data;
       onPlaylistLoaded(playlist_id, playlist_title, tracks);
       setSuccess(true);

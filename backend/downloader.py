@@ -36,6 +36,13 @@ QUALITY_PRESETS = {
     "lossless": {"format": "bestaudio/best"},
 }
 
+# Output format -> (codec, bitrate_kbps) for FFmpeg audio extraction
+OUTPUT_FORMATS = {
+    "m4a": None,  # native m4a, no conversion needed
+    "mp3": ("mp3", None),  # convert to mp3 (bitrate handled by quality preset default)
+    "flac": ("flac", None),  # convert to flac (lossless)
+}
+
 
 def clean_title(title):
     # Split by common delimiters and take first part
@@ -113,7 +120,7 @@ def embed_cover_art(file_path, image_url):
         print(f"Failed to embed cover art: {e}")
 
 
-def _get_ydl_opts(row, quality="standard"):
+def _get_ydl_opts(row, quality="standard", output_format="m4a"):
     preset = QUALITY_PRESETS.get(quality, QUALITY_PRESETS["standard"])
     title = clean_title(row["track_title"])
     artist = row["artist"]
@@ -125,6 +132,20 @@ def _get_ydl_opts(row, quality="standard"):
         mb_cover = get_album_cover_url(artist, title)
         if mb_cover:
             thumbnail_url = mb_cover
+
+    postprocessors = [
+        {"key": "FFmpegMetadata", "add_metadata": True},
+        {"key": "EmbedThumbnail", "already_have_thumbnail": False},
+    ]
+
+    fmt_conf = OUTPUT_FORMATS.get(output_format)
+    if fmt_conf:
+        codec, bitrate = fmt_conf
+        if codec and codec != "m4a":
+            pp = {"key": "FFmpegExtractAudio", "preferredcodec": codec}
+            if bitrate:
+                pp["preferredquality"] = str(bitrate)
+            postprocessors.insert(0, pp)
 
     opts = {
         "format": preset["format"],
@@ -139,10 +160,7 @@ def _get_ydl_opts(row, quality="standard"):
         "cookiesfrombrowser": ("chrome", "firefox", "brave"),
         "embedmetadata": True,
         "writethumbnail": True,
-        "postprocessors": [
-            {"key": "FFmpegMetadata", "add_metadata": True},
-            {"key": "EmbedThumbnail", "already_have_thumbnail": False},
-        ],
+        "postprocessors": postprocessors,
     }
     return opts, title, artist, album, thumbnail_url
 
@@ -153,7 +171,8 @@ def _download_one(download_id):
         return
 
     quality = row.get("quality", "standard") if hasattr(row, "get") else "standard"
-    opts, title, artist, album, thumbnail_url = _get_ydl_opts(row, quality)
+    output_format = row.get("output_format", "m4a") if hasattr(row, "get") else "m4a"
+    opts, title, artist, album, thumbnail_url = _get_ydl_opts(row, quality, output_format)
 
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:

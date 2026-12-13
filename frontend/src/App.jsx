@@ -15,6 +15,7 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [metadataEditorOpen, setMetadataEditorOpen] = useState(false);
   const [quality, setQuality] = useState("standard");
+  const [outputFormat, setOutputFormat] = useState("m4a");
 
   useEffect(() => {
     if (!playlistId) return;
@@ -68,7 +69,7 @@ export default function App() {
       </header>
 
       <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
-        <PlaylistInput onPlaylistLoaded={handlePlaylistLoaded} quality={quality} />
+        <PlaylistInput onPlaylistLoaded={handlePlaylistLoaded} quality={quality} outputFormat={outputFormat} />
 
         {playlistId && (
           <>
@@ -108,6 +109,18 @@ export default function App() {
                   <option value="standard">Standard</option>
                   <option value="high">High</option>
                   <option value="lossless">Lossless</option>
+                </select>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="text-xs text-gray-600 hidden sm:block">Format:</label>
+                <select
+                  value={outputFormat}
+                  onChange={(e) => setOutputFormat(e.target.value)}
+                  className="text-xs bg-gray-100 border border-gray-300 rounded px-2 py-1 focus:ring-indigo-500 focus:border-indigo-500"
+                >
+                  <option value="m4a">M4A</option>
+                  <option value="mp3">MP3</option>
+                  <option value="flac">FLAC</option>
                 </select>
               </div>
             </div>

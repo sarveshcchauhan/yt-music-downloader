@@ -26,6 +26,7 @@ app.mount("/files", StaticFiles(directory=DOWNLOAD_DIR), name="files")
 class PlaylistRequest(BaseModel):
     url: str
     quality: str | None = "standard"
+    output_format: str | None = "m4a"
 
 
 class SubscriptionRequest(BaseModel):
@@ -77,6 +78,7 @@ def get_playlist(req: PlaylistRequest):
             album=track.get("album"),
             thumbnail_url=track.get("thumbnail"),
             quality=req.quality,
+            output_format=req.output_format,
         )
         saved.append(dict(row))
     return {
