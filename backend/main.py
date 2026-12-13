@@ -34,6 +34,12 @@ class SubscriptionRequest(BaseModel):
     channel_url: str | None = None
 
 
+class TrackMetadata(BaseModel):
+    artist: str | None = None
+    album: str | None = None
+    track_title: str | None = None
+
+
 class TrackSelect(BaseModel):
     track_ids: list[int]
 
@@ -204,3 +210,43 @@ def remove_subscription_route(playlist_id: str):
 def remove_download(download_id: int):
     database.delete_download(download_id)
     return {"status": "deleted"}
+
+
+# --- Bulk metadata editing routes ---
+
+@app.put("/api/downloads/{download_id}/metadata")
+def update_track_metadata(download_id: int, meta: TrackMetadata):
+    row = database.get_download(download_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Download not found")
+    database.update_status(
+        download_id,
+        row["status"],
+        artist=meta.artist,
+        album=meta.album,
+        thumbnail_url=row["thumbnail_url"],
+    )
+    return {"status": "updated"}
+
+
+@app.put("/api/downloads/batch-metadata")
+def batch_update_metadata(updates: list[dict]):
+    """Update metadata for multiple tracks at once.
+    Each item: {id, artist?, album?, track_title?}
+    """
+    results = []
+    for item in updates:
+        did = item.get("id")
+        if not did:
+            continue
+        row = database.get_download(did)
+        if not row:
+            continue
+        database.update_status(
+            did,
+            row["status"],
+            artist=item.get("artist"),
+            album=item.get("album"),
+        )
+        results.append(did)
+    return {"updated": results}

@@ -5,6 +5,7 @@ import TrackList from "./components/TrackList";
 import DownloadQueue from "./components/DownloadQueue";
 import ProgressTracker from "./components/ProgressTracker";
 import DownloadHistory from "./components/DownloadHistory";
+import MetadataEditor from "./components/MetadataEditor";
 import { api } from "./services/api";
 
 export default function App() {
@@ -12,6 +13,7 @@ export default function App() {
   const [playlistTitle, setPlaylistTitle] = useState(null);
   const [tracks, setTracks] = useState([]);
   const [selectedIds, setSelectedIds] = useState(new Set());
+  const [metadataEditorOpen, setMetadataEditorOpen] = useState(false);
 
   useEffect(() => {
     if (!playlistId) return;
@@ -89,6 +91,12 @@ export default function App() {
                   {selectedIds.size}
                 </span>
               </div>
+              <button
+                onClick={() => setMetadataEditorOpen(true)}
+                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs rounded transition"
+              >
+                Edit Metadata
+              </button>
             </div>
 
             <TrackList
@@ -110,6 +118,13 @@ export default function App() {
                 setSelectedIds(new Set());
               }}
             />
+
+            {metadataEditorOpen && (
+              <MetadataEditor
+                tracks={tracks}
+                onClose={() => setMetadataEditorOpen(false)}
+              />
+            )}
           </>
         )}
       </main>
