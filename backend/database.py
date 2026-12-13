@@ -50,7 +50,8 @@ def init_db():
         new_columns = [
             ("artist", "TEXT"),
             ("album", "TEXT"),
-            ("thumbnail_url", "TEXT")
+            ("thumbnail_url", "TEXT"),
+            ("quality", "TEXT DEFAULT 'standard'")
         ]
         for col_name, col_type in new_columns:
             if col_name not in columns:
@@ -89,7 +90,8 @@ def init_db():
 
 
 def add_track(playlist_id, track_index, track_title, video_id, track_url,
-              artist=None, album=None, thumbnail_url=None, max_retries=3):
+              artist=None, album=None, thumbnail_url=None, max_retries=3,
+              quality="standard"):
     conn = get_conn()
     try:
         cur = conn.execute(
@@ -98,11 +100,11 @@ def add_track(playlist_id, track_index, track_title, video_id, track_url,
                 (playlist_id, track_index, track_title, artist, album, video_id,
                  track_url, thumbnail_url, status, progress, retry_count, max_retries,
                  created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?, ?, ?)
             """,
             (
                 playlist_id, track_index, track_title, artist, album, video_id,
-                track_url, thumbnail_url, max_retries, _now(), _now()
+                track_url, thumbnail_url, max_retries, _now(), _now(), quality
             ),
         )
         conn.commit()

@@ -29,6 +29,14 @@ executor = ThreadPoolExecutor(max_workers=4)
 _active_tasks = {}
 
 
+# Audio quality presets
+QUALITY_PRESETS = {
+    "standard": {"format": "bestaudio[ext=m4a]/bestaudio/best"},
+    "high": {"format": "bestaudio[ext=m4a]/bestaudio/best"},
+    "lossless": {"format": "bestaudio/best"},
+}
+
+
 def clean_title(title):
     # Split by common delimiters and take first part
     parts = re.split(r"\s*[\|\-\(\)\[\]•·]\s*", title)
@@ -105,11 +113,8 @@ def embed_cover_art(file_path, image_url):
         print(f"Failed to embed cover art: {e}")
 
 
-def _download_one(download_id):
-    row = get_download(download_id)
-    if not row:
-        return
-
+def _get_ydl_opts(row, quality="standard"):
+    preset = QUALITY_PRESETS.get(quality, QUALITY_PRESETS["standard"])
     title = clean_title(row["track_title"])
     artist = row["artist"]
     album = row["album"]
@@ -121,34 +126,37 @@ def _download_one(download_id):
         if mb_cover:
             thumbnail_url = mb_cover
 
-    ydl_opts = {
-        "format": "bestaudio[ext=m4a]/bestaudio/best",
+    opts = {
+        "format": preset["format"],
         "outtmpl": os.path.join(DOWNLOAD_DIR, f"{title}.%(ext)s"),
         "quiet": False,
         "no_warnings": False,
         "continue_dl": True,
         "socket_timeout": 30,
         "retries": 10,
-        "progress_hooks": [lambda d: _progress_hook(d, download_id)],
-        # "js_runtimes": {"node": {"path": "", "legacy": False}},
-        # "cookiesfrombrowser": ("chrome"),
-        # Embed metadata and cover art thumbnail into audio files
+        "progress_hooks": [lambda d: _progress_hook(d, row["id"])],
+        "js_runtimes": {"node": {"path": "", "legacy": False}},
+        "cookiesfrombrowser": ("chrome", "firefox", "brave"),
         "embedmetadata": True,
         "writethumbnail": True,
         "postprocessors": [
-            {
-                "key": "FFmpegMetadata",
-                "add_metadata": True,
-            },
-            {
-                "key": "EmbedThumbnail",
-                "already_have_thumbnail": False,
-            },
+            {"key": "FFmpegMetadata", "add_metadata": True},
+            {"key": "EmbedThumbnail", "already_have_thumbnail": False},
         ],
     }
+    return opts, title, artist, album, thumbnail_url
+
+
+def _download_one(download_id):
+    row = get_download(download_id)
+    if not row:
+        return
+
+    quality = row.get("quality", "standard") if hasattr(row, "get") else "standard"
+    opts, title, artist, album, thumbnail_url = _get_ydl_opts(row, quality)
 
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(row["track_url"], download=True)
             file_path = ydl.prepare_filename(info)
             # yt-dlp may change extension via post-processor; verify existence
@@ -200,11 +208,11 @@ def fetch_playlist(playlist_url):
         "extract_flat": True,  # Fast flat extraction for playlists
         "quiet": False,
         "socket_timeout": 30,
-        # "js_runtimes": {"node": {"path": "", "legacy": False}},
-        # "cookiesfrombrowser": ("chrome"),
+        "js_runtimes": {"node": {"path": "", "legacy": False}},
+        "cookiesfrombrowser": ("chrome", "firefox", "brave"),
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(playlist_url, download=False)
+        info = yt_dlp.YoutubeDL(ydl_opts).extract_info(playlist_url, download=False)
 
     tracks = []
     for entry in info.get("entries", []):

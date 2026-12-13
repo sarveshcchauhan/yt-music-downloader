@@ -3,7 +3,8 @@ import axios from "axios";
 const API_BASE = "/api";
 
 export const api = {
-  getPlaylist: (url) => axios.post(`${API_BASE}/playlist`, { url }),
+  getPlaylist: (url, quality = "standard") =>
+    axios.post(`${API_BASE}/playlist`, { url, quality }),
   listDownloads: (params) => axios.get(`${API_BASE}/downloads`, { params }),
   startDownloads: (trackIds) =>
     axios.post(`${API_BASE}/downloads/start`, { track_ids: trackIds }),

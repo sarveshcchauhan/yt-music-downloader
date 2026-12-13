@@ -14,6 +14,7 @@ export default function App() {
   const [tracks, setTracks] = useState([]);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [metadataEditorOpen, setMetadataEditorOpen] = useState(false);
+  const [quality, setQuality] = useState("standard");
 
   useEffect(() => {
     if (!playlistId) return;
@@ -67,7 +68,7 @@ export default function App() {
       </header>
 
       <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
-        <PlaylistInput onPlaylistLoaded={handlePlaylistLoaded} />
+        <PlaylistInput onPlaylistLoaded={handlePlaylistLoaded} quality={quality} />
 
         {playlistId && (
           <>
@@ -97,6 +98,18 @@ export default function App() {
               >
                 Edit Metadata
               </button>
+              <div className="flex items-center gap-2">
+                <label className="text-xs text-gray-600 hidden sm:block">Quality:</label>
+                <select
+                  value={quality}
+                  onChange={(e) => setQuality(e.target.value)}
+                  className="text-xs bg-gray-100 border border-gray-300 rounded px-2 py-1 focus:ring-indigo-500 focus:border-indigo-500"
+                >
+                  <option value="standard">Standard</option>
+                  <option value="high">High</option>
+                  <option value="lossless">Lossless</option>
+                </select>
+              </div>
             </div>
 
             <TrackList
