@@ -5,6 +5,7 @@ import { api } from "../services/api";
 export default function MetadataEditor({
   tracks,
   onClose,
+  onSaved,
 }) {
   const [edits, setEdits] = useState(new Map());
   const [saving, setSaving] = useState(false);
@@ -27,6 +28,7 @@ export default function MetadataEditor({
       await api.batchUpdateMetadata(updates);
       setSaved(true);
       setEdits(new Map());
+      if (onSaved) onSaved();
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
       console.error("Failed to save metadata", err);
@@ -38,15 +40,15 @@ export default function MetadataEditor({
   if (!tracks || tracks.length === 0) return null;
 
   return (
-    <div className="bg-white rounded-xl shadow p-6 border border-indigo-100">
+    <div className="bg-white dark:bg-gray-800 rounded-xl shadow p-6 border border-indigo-100 dark:border-gray-600">
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
-          <Pencil className="h-5 w-5 text-indigo-600" />
-          <h3 className="font-semibold text-gray-900">Bulk Metadata Editor</h3>
+          <Pencil className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
+          <h3 className="font-semibold text-gray-900 dark:text-white">Bulk Metadata Editor</h3>
         </div>
         <button
           onClick={onClose}
-          className="text-xs text-gray-500 hover:text-gray-700 underline"
+          className="text-xs text-gray-500 dark:text-gray-400 hover:text-gray-700 underline"
         >
           Close
         </button>
@@ -54,40 +56,46 @@ export default function MetadataEditor({
 
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="bg-gray-50">
+          <thead className="bg-gray-50 dark:bg-gray-700">
             <tr>
-              <th className="px-3 py-2 text-left text-gray-500">Title</th>
-              <th className="px-3 py-2 text-left text-gray-500">Artist</th>
-              <th className="px-3 py-2 text-left text-gray-500">Album</th>
+              <th className="px-3 py-2 text-left text-gray-500 dark:text-gray-300">Title</th>
+              <th className="px-3 py-2 text-left text-gray-500 dark:text-gray-300">Artist</th>
+              <th className="px-3 py-2 text-left text-gray-500 dark:text-gray-300">Album</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
             {tracks.map((track) => {
               const edit = edits.get(track.id) || {};
               return (
-                <tr key={track.id} className="hover:bg-gray-50 group">
-                  <td className="px-3 py-2 text-gray-900 truncate max-w-[200px]">
-                    {track.track_title || track.title}
+                <tr key={track.id} className="hover:bg-gray-50 dark:hover:bg-gray-700 group">
+                  <td className="px-3 py-2">
+                    <input
+                      type="text"
+                      value={edit.track_title ?? track.track_title ?? ""}
+                      onChange={(e) => handleChange(track.id, "track_title", e.target.value)}
+                      className="w-full min-w-[160px] px-2 py-1 bg-gray-100 dark:bg-gray-700 dark:text-gray-100 border border-gray-300 dark:border-gray-600 rounded focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-gray-600 outline-none"
+                      placeholder="Title"
+                    />
                   </td>
                   <td className="px-3 py-2">
                     <input
                       type="text"
-                      value={edit.artist || track.artist || ""}
+                      value={edit.artist ?? track.artist ?? ""}
                       onChange={(e) =>
                         handleChange(track.id, "artist", e.target.value)
                       }
-                      className="w-full px-2 py-1 bg-gray-100 border border-gray-300 rounded focus:ring-2 focus:ring-indigo-500 focus:bg-white outline-none"
+                      className="w-full px-2 py-1 bg-gray-100 dark:bg-gray-700 dark:text-gray-100 border border-gray-300 dark:border-gray-600 rounded focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-gray-600 outline-none"
                       placeholder="Artist"
                     />
                   </td>
                   <td className="px-3 py-2">
                     <input
                       type="text"
-                      value={edit.album || track.album || ""}
+                      value={edit.album ?? track.album ?? ""}
                       onChange={(e) =>
                         handleChange(track.id, "album", e.target.value)
                       }
-                      className="w-full px-2 py-1 bg-gray-100 border border-gray-300 rounded focus:ring-2 focus:ring-indigo-500 focus:bg-white outline-none"
+                      className="w-full px-2 py-1 bg-gray-100 dark:bg-gray-700 dark:text-gray-100 border border-gray-300 dark:border-gray-600 rounded focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-gray-600 outline-none"
                       placeholder="Album"
                     />
                   </td>

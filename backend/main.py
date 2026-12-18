@@ -1,5 +1,6 @@
 import os
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -7,7 +8,16 @@ from pydantic import BaseModel
 import database
 import downloader
 
-app = FastAPI(title="YouTube Music Playlist Downloader")
+
+@asynccontextmanager
+async def lifespan(app):
+    database.init_db()
+    downloader.resume_interrupted()
+    downloader.start_scheduler()
+    yield
+
+
+app = FastAPI(title="YouTube Music Playlist Downloader", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -27,6 +37,7 @@ class PlaylistRequest(BaseModel):
     url: str
     quality: str | None = "standard"
     output_format: str | None = "m4a"
+    filename_pattern: str | None = "{artist} - {title}"
 
 
 class SubscriptionRequest(BaseModel):
@@ -46,10 +57,16 @@ class TrackSelect(BaseModel):
     track_ids: list[int]
 
 
-@app.on_event("startup")
-def startup():
-    database.init_db()
-    downloader.resume_interrupted()
+class PlaylistSettings(BaseModel):
+    playlist_id: str
+    quality: str | None = None
+    output_format: str | None = None
+    filename_pattern: str | None = None
+
+
+class ScheduleRequest(BaseModel):
+    track_ids: list[int]
+    scheduled_time: str
 
 
 @app.get("/api/health")
@@ -66,9 +83,8 @@ def get_playlist(req: PlaylistRequest):
 
     # Persist each track as a pending download
     playlist_id = req.url
-    saved = []
     for idx, track in enumerate(tracks):
-        row = database.add_track(
+        database.add_track(
             playlist_id=playlist_id,
             track_index=idx,
             track_title=track["title"],
@@ -79,8 +95,17 @@ def get_playlist(req: PlaylistRequest):
             thumbnail_url=track.get("thumbnail"),
             quality=req.quality,
             output_format=req.output_format,
+            filename_pattern=req.filename_pattern,
         )
-        saved.append(dict(row))
+
+    # Re-importing a playlist with different settings updates pending tracks.
+    database.update_playlist_settings(
+        playlist_id,
+        quality=req.quality,
+        output_format=req.output_format,
+        filename_pattern=req.filename_pattern,
+    )
+    saved = [dict(r) for r in database.list_downloads(playlist_id=playlist_id)]
     return {
         "playlist_id": playlist_id,
         "playlist_title": title,
@@ -91,7 +116,7 @@ def get_playlist(req: PlaylistRequest):
 @app.post("/api/playlist/subscribe")
 def subscribe_to_playlist(req: SubscriptionRequest):
     row = database.add_subscription(
-        playlist_id=req.playlist_id,
+        playlist_id=downloader._extract_playlist_id(req.playlist_id),
         playlist_title=req.playlist_title,
         channel_id=req.channel_id,
         channel_url=req.channel_url,
@@ -106,7 +131,7 @@ def list_downloads(playlist_id: str | None = None, status: str | None = None):
 
 
 @app.post("/api/downloads/start")
-def start_downloads(select: TrackSelect, background: BackgroundTasks):
+def start_downloads(select: TrackSelect):
     started = []
     for did in select.track_ids:
         row = database.get_download(did)
@@ -127,16 +152,30 @@ def schedule_downloads_at(scheduled_time: str, select: TrackSelect):
     return {"id": schedule_row["id"], "status": "scheduled"}
 
 
+@app.post("/api/downloads/schedule")
+def schedule_downloads(req: ScheduleRequest):
+    """Schedule selected downloads at a given ISO time (body-based)."""
+    schedule_row = database.add_schedule(req.track_ids, req.scheduled_time)
+    downloader.start_scheduler()
+    return {"id": schedule_row["id"], "status": "scheduled"}
+
+
 @app.get("/api/downloads/schedules")
 def list_schedules_route(status: str | None = None):
     rows = database.list_schedules(status=status)
     return [dict(r) for r in rows]
 
 
-@app.on_event("startup")
-def startup():
-    database.init_db()
-    downloader.resume_interrupted()
+@app.put("/api/playlist/settings")
+def update_playlist_settings(req: PlaylistSettings):
+    updated = database.update_playlist_settings(
+        req.playlist_id,
+        quality=req.quality,
+        output_format=req.output_format,
+        filename_pattern=req.filename_pattern,
+        only_incomplete=False,
+    )
+    return {"updated": updated}
 
 
 @app.post("/api/downloads/{download_id}/retry")
@@ -148,7 +187,7 @@ def retry_download(download_id: int):
         download_id,
         "pending",
         progress=0,
-        error_message=None,
+        error_message="",
         retry_count=row["retry_count"],
     )
     downloader.start_download(download_id)
@@ -158,12 +197,12 @@ def retry_download(download_id: int):
 @app.post("/api/downloads/retry-failed")
 def retry_all_failed():
     started = []
-    for row in downloader.get_retryable():
+    for row in database.get_retryable():
         database.update_status(
             row["id"],
             "pending",
             progress=0,
-            error_message=None,
+            error_message="",
             retry_count=row["retry_count"],
         )
         downloader.start_download(row["id"])
@@ -173,8 +212,10 @@ def retry_all_failed():
 
 @app.post("/api/downloads/{download_id}/pause")
 def pause_download(download_id: int):
+    row = database.get_download(download_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Download not found")
     downloader.pause_download(download_id)
-    database.update_status(download_id, "pending")
     return {"status": "paused"}
 
 
@@ -189,12 +230,21 @@ def remove_playlist(playlist_id: str):
 @app.post("/api/subscriptions")
 def add_subscription(req: SubscriptionRequest):
     row = database.add_subscription(
-        playlist_id=req.playlist_id,
+        playlist_id=downloader._extract_playlist_id(req.playlist_id),
         playlist_title=req.playlist_title,
         channel_id=req.channel_id,
         channel_url=req.channel_url,
     )
     return dict(row)
+
+
+@app.post("/api/subscriptions/sync/{playlist_id:path}")
+def sync_subscription_route(playlist_id: str):
+    sub = database.get_subscription(playlist_id)
+    if not sub:
+        raise HTTPException(status_code=404, detail="Subscription not found")
+    new_tracks = downloader.sync_subscription(playlist_id)
+    return {"playlist_id": playlist_id, "new_tracks": new_tracks}
 
 
 @app.post("/api/subscriptions/sync-all")
@@ -243,12 +293,11 @@ def update_track_metadata(download_id: int, meta: TrackMetadata):
     row = database.get_download(download_id)
     if not row:
         raise HTTPException(status_code=404, detail="Download not found")
-    database.update_status(
+    database.update_track(
         download_id,
-        row["status"],
+        track_title=meta.track_title,
         artist=meta.artist,
         album=meta.album,
-        thumbnail_url=row["thumbnail_url"],
     )
     return {"status": "updated"}
 
@@ -266,9 +315,9 @@ def batch_update_metadata(updates: list[dict]):
         row = database.get_download(did)
         if not row:
             continue
-        database.update_status(
+        database.update_track(
             did,
-            row["status"],
+            track_title=item.get("track_title"),
             artist=item.get("artist"),
             album=item.get("album"),
         )

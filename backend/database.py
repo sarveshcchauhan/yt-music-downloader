@@ -52,7 +52,8 @@ def init_db():
             ("album", "TEXT"),
             ("thumbnail_url", "TEXT"),
             ("quality", "TEXT DEFAULT 'standard'"),
-            ("output_format", "TEXT DEFAULT 'm4a'")
+            ("output_format", "TEXT DEFAULT 'm4a'"),
+            ("filename_pattern", "TEXT DEFAULT '{artist} - {title}'")
         ]
         for col_name, col_type in new_columns:
             if col_name not in columns:
@@ -93,7 +94,7 @@ def init_db():
 
 def add_track(playlist_id, track_index, track_title, video_id, track_url,
               artist=None, album=None, thumbnail_url=None, max_retries=3,
-              quality="standard", output_format="m4a"):
+              quality="standard", output_format="m4a", filename_pattern="{artist} - {title}"):
     conn = get_conn()
     try:
         cur = conn.execute(
@@ -101,13 +102,13 @@ def add_track(playlist_id, track_index, track_title, video_id, track_url,
             INSERT OR IGNORE INTO downloads
                 (playlist_id, track_index, track_title, artist, album, video_id,
                  track_url, thumbnail_url, status, progress, retry_count, max_retries,
-                 created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?, ?, ?, ?)
+                 created_at, updated_at, quality, output_format, filename_pattern)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?, ?, ?, ?, ?)
             """,
             (
                 playlist_id, track_index, track_title, artist, album, video_id,
                 track_url, thumbnail_url, max_retries, _now(), _now(),
-                quality, output_format
+                quality, output_format, filename_pattern
             ),
         )
         conn.commit()
@@ -191,6 +192,69 @@ def update_status(download_id, status, progress=None, file_path=None,
         conn.close()
 
 
+def update_track(download_id, track_title=None, artist=None, album=None,
+                 thumbnail_url=None, quality=None, output_format=None,
+                 filename_pattern=None):
+    """Update editable track fields. Only non-None values are written."""
+    conn = get_conn()
+    try:
+        fields = []
+        params = []
+        for name, value in (
+            ("track_title", track_title),
+            ("artist", artist),
+            ("album", album),
+            ("thumbnail_url", thumbnail_url),
+            ("quality", quality),
+            ("output_format", output_format),
+            ("filename_pattern", filename_pattern),
+        ):
+            if value is not None:
+                fields.append(f"{name} = ?")
+                params.append(value)
+        if not fields:
+            return
+        fields.append("updated_at = ?")
+        params.append(_now())
+        params.append(download_id)
+        conn.execute(
+            f"UPDATE downloads SET {', '.join(fields)} WHERE id = ?", params
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def update_playlist_settings(playlist_id, quality=None, output_format=None,
+                             filename_pattern=None, only_incomplete=True):
+    """Apply quality/format/naming settings to every track in a playlist."""
+    conn = get_conn()
+    try:
+        fields = []
+        params = []
+        for name, value in (
+            ("quality", quality),
+            ("output_format", output_format),
+            ("filename_pattern", filename_pattern),
+        ):
+            if value is not None:
+                fields.append(f"{name} = ?")
+                params.append(value)
+        if not fields:
+            return 0
+        fields.append("updated_at = ?")
+        params.append(_now())
+        params.append(playlist_id)
+        query = f"UPDATE downloads SET {', '.join(fields)} WHERE playlist_id = ?"
+        if only_incomplete:
+            query += " AND status != 'completed'"
+        cur = conn.execute(query, params)
+        conn.commit()
+        return cur.rowcount
+    finally:
+        conn.close()
+
+
 def get_interrupted():
     conn = get_conn()
     try:
@@ -266,10 +330,15 @@ def add_subscription(playlist_id, playlist_title, channel_id=None,
         now = _now()
         cur = conn.execute(
             """
-            INSERT OR REPLACE INTO subscriptions
+            INSERT INTO subscriptions
                 (playlist_id, playlist_title, channel_id, channel_url,
                  last_checked, is_active, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(playlist_id) DO UPDATE SET
+                playlist_title = excluded.playlist_title,
+                channel_id = COALESCE(excluded.channel_id, subscriptions.channel_id),
+                channel_url = COALESCE(excluded.channel_url, subscriptions.channel_url),
+                is_active = excluded.is_active
             """,
             (playlist_id, playlist_title, channel_id, channel_url,
              None, is_active, now),
@@ -317,6 +386,19 @@ def update_subscription_last_checked(playlist_id):
             (_now(), playlist_id),
         )
         conn.commit()
+    finally:
+        conn.close()
+
+
+def remove_subscription(playlist_id):
+    """Delete a subscription by playlist ID."""
+    conn = get_conn()
+    try:
+        cur = conn.execute(
+            "DELETE FROM subscriptions WHERE playlist_id = ?", (playlist_id,)
+        )
+        conn.commit()
+        return cur.rowcount
     finally:
         conn.close()
 

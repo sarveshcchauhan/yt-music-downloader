@@ -19,14 +19,14 @@ export default function ProgressTracker({ downloads }) {
   }
 
   return (
-    <div className="bg-white rounded-xl shadow p-4 mb-6">
+    <div className="bg-white dark:bg-gray-800 rounded-xl shadow p-4 mb-6">
       <div className="flex items-center justify-between mb-3">
-        <span className="text-sm font-medium text-gray-700">Overall Progress</span>
-        <span className="text-sm font-semibold text-gray-900">
+        <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Overall Progress</span>
+        <span className="text-sm font-semibold text-gray-900 dark:text-white">
           {pct}%
         </span>
       </div>
-      <div className="w-full bg-gray-200 rounded-full h-3">
+      <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-3">
         <div
           className="bg-indigo-600 h-3 rounded-full transition-all duration-500"
           style={{ width: `${pct}%` }}
